@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>⚔️ TMD我來了 - 血盟王表倒數器 ⚔️</title>
+    <style>
+        body {
+            font-family: 'Microsoft JhengHei', sans-serif;
+            background-color: #121212;
+            color: #fff;
+            max-width: 950px;
+            margin: 20px auto;
+            padding: 20px;
+        }
+        h1 {
+            text-align: center;
+            color: #ffd700;
+            text-shadow: 0 0 10px rgba(255, 215, 0, 0.5);
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 20px;
+            background-color: #1e1e1e;
+            box-shadow: 0 0 15px rgba(0,0,0,0.5);
+        }
+        th, td {
+            padding: 12px;
+            text-align: center;
+            border: 1px solid #333;
+            font-size: 15px;
+            transition: background-color 0.5s ease;
+        }
+        th {
+            background-color: #2a2a2a;
+            color: #ffd700;
+        }
+        .row-warning { background-color: #b37400 !important; color: #fff !important; }
+        .row-danger { background-color: #990000 !important; color: #fff !important; animation: blink-red 1.5s infinite; }
+        .row-success { background-color: #006622 !important; color: #00ff00 !important; font-weight: bold; }
+
+        @keyframes blink-red {
+            0% { opacity: 1; }
+            50% { opacity: 0.7; }
+            100% { opacity: 1; }
+        }
+
+        .btn {
+            background-color: #ffd700; color: #000; border: none; padding: 6px 12px;
+            cursor: pointer; font-weight: bold; border-radius: 4px; margin: 2px;
+        }
+        .btn:hover { background-color: #ffaa00; }
+        .btn-danger { background-color: #ff4444; color: white; }
+        .btn-danger:hover { background-color: #cc0000; }
+        
+        .form-group {
+            background: #1e1e1e; padding: 15px; border-radius: 5px; border: 1px solid #333; margin-bottom: 15px;
+        }
+        .input-row {
+            display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px;
+        }
+        input {
+            padding: 8px; background: #2a2a2a; color: #fff; border: 1px solid #444; border-radius: 4px;
+        }
+        label { font-size: 14px; color: #ccc; }
+        .sync-status { text-align: right; color: #888; font-size: 12px; margin-top: 5px; }
+    </style>
+</head>
+<body>
+
+    <h1>⚔️ TMD我來了 - 血盟王表倒數器 ⚔️</h1>
+
+    <div class="form-group">
+        <h3>⚡ 快速新增王怪 (資料將即時同步)</h3>
+        <div class="input-row">
+            <input type="text" id="bossName" placeholder="王怪名稱" style="width: 160px;">
+            <span style="color: #ffd700;">|</span>
+            <label>💀 死亡時間 (24H):</label>
+            <input type="time" id="killTime">
+            <label>⏳ 重生週期:</label>
+            <input type="number" id="cdHours" placeholder="時" min="0" style="width: 50px;">
+            <label>小時</label>
+            <input type="number" id="cdMins" placeholder="分" min="0" style="width: 50px;">
+            <label>分</label>
+            <button class="btn" id="addBtn" onclick="addBossByCd()">計算並加入王表</button>
+        </div>
+        <div class="sync-status" id="syncStatus">雲端連線中...</div>
+    </div>
+
+    <table>
+        <thead>
+            <tr>
+                <th>王怪名稱</th>
+                <th>重生週期</th>
+                <th>上次擊殺時間 (24H)</th>
+                <th>預計重生時間 (24H)</th>
+                <th>倒數計時</th>
+                <th>狀態</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody id="bossTableBody">
+            <!-- 雲端資料載入 -->
+        </tbody>
+    </table>
+
+    <script>
+        // 已內建綁定你的試算表 ID
+        const SPREADSHEET_ID = '1B8E2IXZYwkWECP73UX6DEyPHojK6v3caGVowgPj5s_I'; 
+        
+        // 雲端 GAS 正式網址
+        const GAS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbzTvrZMuk_NLwlU5o5OArHc3b2kiO51jecabyQLzO0av-XJwlFjVMKdUmOjr6JNs6_gYA/exec';
+
+        let bossList = [];
+
+        // 核心修正：將所有時間戳記強制格式化為 24 小時制（HH:mm:ss 或 HH:mm）
+        function format24Hour(timestamp, includeSeconds = false) {
+            if (!timestamp) return '--:--';
+            const date = new Date(parseInt(timestamp));
+            const hrs = String(date.getHours()).padStart(2, '0');
+            const mins = String(date.getMinutes()).padStart(2, '0');
+            if (includeSeconds) {
+                const secs = String(date.getSeconds()).padStart(2, '0');
+                return `${hrs}:${mins}:${secs}`;
+            }
+            return `${hrs}:${mins}`;
+        }
+
+        // 核心修正：讓網頁一打開時，新增欄位自動帶入的當前時間也是 24H 格式
+        function setDefaultTimes() {
+            const now = new Date();
+            document.getElementById('killTime').value = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        }
+
+        function timeStringToDate(timeStr) {
+            if (!timeStr) return null;
+            const [hrs, mins] = timeStr.split(':').map(Number);
+            const date = new Date();
+            date.setHours(hrs, mins, 0, 0);
+            return date.getTime();
+        }
+
+        async function fetchCloudData() {
+            try {
+                const res = await fetch(`${GAS_WEB_APP_URL}?action=read`);
+                const data = await res.json();
+                bossList = data;
+                renderTable();
+                document.getElementById('syncStatus').innerText = '🟢 雲端資料同步成功 (每 5 秒自動重整)';
+            } catch (err) {
+                document.getElementById('syncStatus').innerText = '🔴 雲端同步失敗，請檢查網路或確認GAS是否設為Anyone';
+            }
+        }
+
+        async function saveToCloud(action, bossData) {
+            document.getElementById('syncStatus').innerText = '⏳ 正在同步至雲端...';
+            try {
+                await fetch(GAS_WEB_APP_URL, {
+                    method: 'POST',
+                    mode: 'no-cors',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: action, data: bossData })
+                });
+                setTimeout(fetchCloudData, 1000);
+            } catch (err) {
+                alert('雲端寫入失敗！');
+            }
+        }
+
+        function addBossByCd() {
+            const name = document.getElementById('bossName').value.trim() || "未命名王怪";
+            const killTimeStr = document.getElementById('killTime').value;
+            const cdH = parseInt(document.getElementById('cdHours').value) || 0;
+            const cdM = parseInt(document.getElementById('cdMins').value) || 0;
+
+            if (!killTimeStr || (cdH === 0 && cdM === 0)) {
+                alert('請填寫完整資訊！');
+                return;
+            }
+
+            let killTimestamp = timeStringToDate(killTimeStr);
+            let respawnTimestamp = killTimestamp + (cdH * 60 * 60 * 1000) + (cdM * 60 * 1000);
+
+            // 如果計算出來的重生時間比現在還過去 12 小時以上，自動判定為隔天
+            if (respawnTimestamp < Date.now() - (12 * 60 * 60 * 1000)) {
+                respawnTimestamp += 24 * 60 * 60 * 1000;
+            }
+
+            const bossData = {
+                id: Date.now(),
+                name: name,
+                lastKill: killTimestamp,
+                nextRespawn: respawnTimestamp,
+                cdH: cdH,
+                cdM: cdM
+            };
+
+            saveToCloud('write', bossData);
+            document.getElementById('bossName').value = '';
+            document.getElementById('cdHours').value = '';
+            document.getElementById('cdMins').value = '';
+        }
+
+        function killBossRefresh(id) {
+            const now = Date.now();
+            const boss = bossList.find(b => b.id == id);
+            if (boss) {
+                boss.lastKill = now;
+                boss.nextRespawn = now + (parseInt(boss.cdH) * 60 * 60 * 1000) + (parseInt(boss.cdM) * 60 * 1000);
+                saveToCloud('update', boss);
+            }
+        }
+
+        function deleteBoss(id) {
+            if(confirm('確定刪除此隻王怪嗎？')) {
+                saveToCloud('delete', { id: id });
+            }
+        }
+
+        function renderTable() {
+            const tbody = document.getElementById('bossTableBody');
+            tbody.innerHTML = '';
+
+            const sortedList = [...bossList].sort((a, b) => a.nextRespawn - b.nextRespawn);
+
+            sortedList.forEach(boss => {
+                const tr = document.createElement('tr');
+                tr.id = `boss-row-${boss.id}`;
+                
+                // 這裡的擊殺時間和預計重生時間都調用 24 小時制轉換
+                const killTimeStr = format24Hour(boss.lastKill, true);
+                const respawnTimeStr = format24Hour(boss.nextRespawn, false);
+
+                tr.innerHTML = `
+                    <td><strong>${boss.name}</strong></td>
+                    <td>${boss.cdH}時${boss.cdM}分</td>
+                    <td>${killTimeStr}</td>
+                    <td><span style="color: #ffd700; font-weight:bold;">${respawnTimeStr}</span></td>
+                    <td id="timer-${boss.id}">--</td>
+                    <td id="status-${boss.id}">--</td>
+                    <td>
+                        <button class="btn" onclick="killBossRefresh(${boss.id})">⚔️ 擊殺 (重算)</button>
+                        <button class="btn btn-danger" onclick="deleteBoss(${boss.id})">刪除</button>
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+            updateTimers();
+        }
+
+        function updateTimers() {
+            const now = Date.now();
+            bossList.forEach(boss => {
+                const row = document.getElementById(`boss-row-${boss.id}`);
+                const timerEl = document.getElementById(`timer-${boss.id}`);
+                const statusEl = document.getElementById(`status-${boss.id}`);
+                
+                if (!row || !timerEl || !statusEl) return;
+
+                row.className = '';
+                const timeLeft = parseInt(boss.nextRespawn) - now;
+
+                if (timeLeft <= 0) {
+                    row.classList.add('row-success');
+                    timerEl.innerText = "00:00:00";
+                    statusEl.innerHTML = "💥 畫面上！";
+                } else {
+                    const minsLeft = timeLeft / (1000 * 60);
+                    if (minsLeft <= 3) {
+                        row.classList.add('row-danger');
+                        statusEl.innerHTML = "🚨 快點就位";
+                    } else if (minsLeft <= 10) {
+                        row.classList.add('row-warning');
+                        statusEl.innerHTML = "⚠️ 準備出王";
+                    } else {
+                        statusEl.innerHTML = "⏳ 倒數中";
+                    }
+
+                    const hrs = Math.floor(timeLeft / (1000 * 60 * 60));
+                    const mins = Math.floor((timeLeft % (1000 * 60 * 60)) / (1000 * 60));
+                    const secs = Math.floor((timeLeft % (1000 * 60)) / 1000);
+                    const pad = (num) => String(num).padStart(2, '0');
+                    timerEl.innerText = `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
+                }
+            });
+        }
+
+        // 初始化
+        setDefaultTimes();
+        fetchCloudData();
+        setInterval(updateTimers, 1000);
+        setInterval(fetchCloudData, 5000); // 每 5 秒自動同步雲端
+    </script>
+</body>
+</html>
